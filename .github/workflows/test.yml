@@ -32,6 +32,9 @@ jobs:
           mkdir compiler
           tar -xzf blood.tar.gz -C compiler
           echo "$RUNNER_TEMP/compiler" >> "$GITHUB_PATH"
+      - name: Test Homebrew updates
+        if: matrix.platform == 'linux-x86_64'
+        run: python3 .github/test_update_homebrew.py
       - run: make test
         env:
           BLOOD_CPU: generic
@@ -66,3 +69,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: bash .github/publish.sh "$GITHUB_REF_NAME"
+
+  homebrew:
+    needs: publish
+    uses: ./.github/workflows/homebrew.yml

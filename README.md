@@ -154,7 +154,9 @@ make bench
 
 Push a stable tag such as `v0.1.0` that matches the version in `src/package.blood`. [GitHub Actions](.github/workflows/test.yml) tests all three platforms before attaching their archives and `SHA256SUMS` to the GitHub release. A rerun checks existing downloads and refuses to replace files that differ.
 
-Update the [Homebrew formula](https://github.com/danibram/homebrew-tap/blob/main/Formula/blood-status-line.rb) with the new URLs and checksums after publishing.
+After publication, [Update Homebrew](.github/workflows/homebrew.yml) downloads the latest stable release, verifies all three archives against `SHA256SUMS` and commits the new URLs and checksums to the [Homebrew formula](https://github.com/danibram/homebrew-tap/blob/main/Formula/blood-status-line.rb). It also runs when a stable release is published manually.
+
+To retry, run [Update Homebrew](https://github.com/danibram/blood-status-line/actions/workflows/homebrew.yml) on `main`. The workflow skips unchanged versions and rejects downgrades or changed checksums for an existing version. It uses a tap deploy key stored in the `homebrew` GitHub environment.
 
 ## License
 
