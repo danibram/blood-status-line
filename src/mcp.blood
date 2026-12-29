@@ -20,7 +20,7 @@ fn reply(line: [u8]) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process, st
     let empty = std.json.Value.Null
     let params: view std.json.Value = match req.get_view("params") { .Some(p) => p, .None => empty }
     let result = match method {
-        "initialize" => r#"{"protocolVersion":"2025-06-18","capabilities":{"tools":{},"resources":{}},"serverInfo":{"name":"blood-status-line","version":"0.1.0"}}"#,
+        "initialize" => r#"{"protocolVersion":"2025-06-18","capabilities":{"tools":{},"resources":{}},"serverInfo":{"name":"blood-status-line","version":"0.1.1"}}"#,
         "ping" => "{}",
         "tools/list" => r#"{"tools":[{"name":"statusline","title":"blood-status-line","description":"Show the current model, workspace and usage in the Codex footer.","inputSchema":{"type":"object","properties":{}},"_meta":{"openai/ui":{"entrypoints":[{"type":"statusline","resourceUri":"ui://cc-status-line/footer"}]}}}]}"#,
         "tools/call" => {

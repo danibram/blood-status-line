@@ -42,11 +42,11 @@ Choose a download or paste the commands below to detect your platform. Git is op
 
 | Platform | Download |
 | --- | --- |
-| macOS 15+ on Apple Silicon | [macOS ARM64](https://github.com/danibram/blood-status-line/releases/download/v0.1.0/blood-status-line-0.1.0-macos-arm64.tar.gz) |
-| Linux x86-64 with glibc 2.36+ | [Linux x86-64](https://github.com/danibram/blood-status-line/releases/download/v0.1.0/blood-status-line-0.1.0-linux-x86_64.tar.gz) |
-| Linux ARM64 with glibc 2.36+ | [Linux ARM64](https://github.com/danibram/blood-status-line/releases/download/v0.1.0/blood-status-line-0.1.0-linux-arm64.tar.gz) |
+| macOS 15+ on Apple Silicon | [macOS ARM64](https://github.com/danibram/blood-status-line/releases/download/v0.1.1/blood-status-line-0.1.1-macos-arm64.tar.gz) |
+| Linux x86-64 with glibc 2.36+ | [Linux x86-64](https://github.com/danibram/blood-status-line/releases/download/v0.1.1/blood-status-line-0.1.1-linux-x86_64.tar.gz) |
+| Linux ARM64 with glibc 2.36+ | [Linux ARM64](https://github.com/danibram/blood-status-line/releases/download/v0.1.1/blood-status-line-0.1.1-linux-arm64.tar.gz) |
 
-The commands verify the archive against [SHA256SUMS](https://github.com/danibram/blood-status-line/releases/download/v0.1.0/SHA256SUMS) and install the executable in `~/.local/bin`. The macOS binary has an ad hoc signature and no Apple notarization.
+The commands verify the archive against [SHA256SUMS](https://github.com/danibram/blood-status-line/releases/download/v0.1.1/SHA256SUMS) and install the executable in `~/.local/bin`. The macOS binary has an ad hoc signature and no Apple notarization.
 
 ```sh
 (
@@ -60,8 +60,8 @@ The commands verify the archive against [SHA256SUMS](https://github.com/danibram
   tmp=$(mktemp -d)
   trap 'rm -rf "$tmp"' EXIT
   cd "$tmp"
-  base=https://github.com/danibram/blood-status-line/releases/download/v0.1.0
-  archive=blood-status-line-0.1.0-$platform.tar.gz
+  base=https://github.com/danibram/blood-status-line/releases/download/v0.1.1
+  archive=blood-status-line-0.1.1-$platform.tar.gz
   curl -fsSLO "$base/$archive"
   curl -fsSLO "$base/SHA256SUMS"
   grep -F "  $archive" SHA256SUMS > checksum
@@ -152,7 +152,7 @@ make bench
 
 ## Publishing a release
 
-Push a stable tag such as `v0.1.0` that matches the version in `src/package.blood`. [GitHub Actions](.github/workflows/test.yml) tests all three platforms before attaching their archives and `SHA256SUMS` to the GitHub release. A rerun checks existing downloads and refuses to replace files that differ.
+Push a stable tag such as `v0.1.1` that matches the version in `src/package.blood`. [GitHub Actions](.github/workflows/test.yml) tests all three platforms before attaching their archives and `SHA256SUMS` to the GitHub release. A rerun checks existing downloads and refuses to replace files that differ.
 
 After publication, [Update Homebrew](.github/workflows/homebrew.yml) downloads the latest stable release, verifies all three archives against `SHA256SUMS` and commits the new URLs and checksums to the [Homebrew formula](https://github.com/danibram/homebrew-tap/blob/main/Formula/blood-status-line.rb). It also runs when a stable release is published manually.
 

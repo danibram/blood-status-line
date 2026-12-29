@@ -118,6 +118,10 @@ def exchange(exe, fx, requests):
                     key = "name" if "serverInfo" in result else "title"
                     info = result["serverInfo"] if key == "name" else result["tools"][0]
                     assert info.pop(key) == exe.name
+                    if key == "name":
+                        manifest = ROOT / ("src/package.blood" if exe == BLOOD else "reference/rust/Cargo.toml")
+                        version = re.search(r'^\s*version\s*[:=]\s*"([^"]+)"', manifest.read_text(), re.M)[1]
+                        assert info.pop("version") == version, (exe, version, result)
                 if "contents" in result:
                     item = result["contents"][0]
                     assert item["uri"] == URI and item["mimeType"] == "application/json"
