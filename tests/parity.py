@@ -7,7 +7,7 @@ import tempfile
 import time
 from datetime import datetime, timezone
 
-from fixtures import BLOOD, MCP, RUST, URI, Fixture, encode, example, resource
+from fixtures import BLOOD, MCP, ROOT, RUST, URI, Fixture, encode, example, resource
 
 
 def invoke(exe, fx, args, data, env):
@@ -17,7 +17,7 @@ def invoke(exe, fx, args, data, env):
 
 
 def demo(name):
-    return example(name)
+    return json.loads(subprocess.check_output([ROOT / "examples" / name], timeout=5))
 
 
 def cli(fx):

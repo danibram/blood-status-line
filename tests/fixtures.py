@@ -11,7 +11,7 @@ MCP = ["--codex", "--mcp"]
 
 
 def example(name):
-    return json.loads((ROOT / "examples" / f"{name}.json").read_text())
+    return json.loads((ROOT / "tests" / "data" / f"{name}.json").read_text())
 
 
 def encode(obj):

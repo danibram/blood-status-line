@@ -1,0 +1,20 @@
+#!/bin/sh
+set -eu
+
+now=$(date +%s)
+week=$((now + (6 * 24 + 8) * 3600 + 30))
+cat <<JSON
+{
+  "thread": {
+    "model": {"id": "gpt-6.3-astra"},
+    "usage": {"context": {"used_percentage": 23}}
+  },
+  "account": {
+    "rate_limits": [{
+      "limit_id": "codex",
+      "primary_limit": {"window_minutes": 10080, "used_percent": 21, "resets_at": $week},
+      "secondary_limit": null
+    }]
+  }
+}
+JSON
