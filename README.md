@@ -2,13 +2,19 @@
 
 A native status line for Claude Code and Codex CLI, written in [Blood](https://github.com/anomalyco/blood). See your model, reasoning level, working directory, Git changes, session cost and remaining time before your limits reset.
 
-![Claude with two reset markers and Codex with a weekly limit](docs/usage.png)
+Each screenshot shows the Rust reference on top and Blood below. Both programs received the same sample data.
 
-The colored bars show how much you've used. Yellow starts at 60% and red at 85%. The `ctx` bar shows context usage. Claude shows `5h` and `7d` in this example. Codex reports only a weekly limit here, so you see just `7d`.
+**Claude Code in Herdr** shows the five-hour and weekly limits. `O46H` means Opus 4.6 with high reasoning effort.
 
-The white line `│` marks the fraction of the window that has elapsed. If the fill passes the line, you're using your allowance faster than time is passing. The countdown `↻` shows how much time remains. Both need a reset time from the client.
+![Claude output from Rust and Blood with white markers at the same positions](docs/claude.png)
 
-In the screenshot, `O46H` means Opus 4.6 with high reasoning effort. `±1` means Git reports one change. `⇡2` would mean two local commits ahead of the upstream branch.
+**Codex in Rex** shows only a weekly limit because the sample account reports just that window. The preview renders each program's MCP response with the Codex CLI palette. Git reports 43 changes in the sample repository.
+
+![Codex MCP rows from Rust and Blood with 23% context and 49% weekly usage](docs/codex.png)
+
+The colored bars show how much you've used. Yellow starts at 60% and red at 85%. The `ctx` bar shows context usage.
+
+The vertical line `│` marks how much of the time window has elapsed. If the fill passes the line, you're using your allowance faster than time is passing. The countdown `↻` shows how much time remains. Both need a reset time from the client. The command prints a white marker in ANSI mode. Codex uses the theme's accent color for the MCP marker.
 
 ## Build and try it
 
@@ -68,7 +74,7 @@ When `--codex` receives a Claude hook or finds no session, it can ask `codex app
 
 ## Comparison with Rust
 
-![Rust and Blood print the same Codex status line](docs/comparison.png)
+The status rows above match pixel for pixel within each terminal. The one-shot `--codex` command prints ANSI text, so its colors and spacing can differ from the MCP preview.
 
 The [Rust reference](reference/rust) and Blood produced matching output in 55 CLI cases and 173 MCP replies. The suite checks ANSI bytes, exit codes, Git worktrees, log selection, resets, malformed requests and the full footer tree. It checks each program's own name in help and MCP metadata.
 

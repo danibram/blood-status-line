@@ -12,7 +12,7 @@ cat <<JSON
   "account": {
     "rate_limits": [{
       "limit_id": "codex",
-      "primary_limit": {"window_minutes": 10080, "used_percent": 21, "resets_at": $week},
+      "primary_limit": {"window_minutes": 10080, "used_percent": 49, "resets_at": $week},
       "secondary_limit": null
     }]
   }

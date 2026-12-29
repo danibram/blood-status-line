@@ -36,8 +36,12 @@ def cli(fx):
         count += 1
         return blood[1].decode()
 
-    for name, resets in [("claude", ["2h48", "5d1h"]), ("codex", ["6d8h"])]:
+    for name, resets, percentages in [
+        ("claude", ["2h48", "5d1h"], ["86%", "25%", "20%"]),
+        ("codex", ["6d8h"], ["23%", "49%"]),
+    ]:
         line = compare(["--" + name], demo(name))
+        assert re.findall(r"\d+%", line) == percentages, line
         markers = re.findall(r"\x1b\[1;97;48;5;\d+m│", line)
         assert len(markers) == len(resets), f"{name}: expected {len(resets)} white markers, got {len(markers)}"
         assert re.findall(r"↻([0-9dh]+)", line) == resets, line
@@ -163,7 +167,7 @@ def mcp(fx):
     assert [meter[0]["children"][0] for meter in meters] == ["ctx ", "7d "], meters
     weekly = meters[1]
     assert [part["children"] for part in weekly if part["props"]["color"] == "accent"] == [["│"]]
-    assert weekly[-1]["children"] == [" ↻6d8h"], weekly
+    assert "".join(part["children"][0] for part in weekly) == "7d │██░░░ 49% ↻6d8h", weekly
     return len(requests)
 
 
