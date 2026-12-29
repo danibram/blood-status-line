@@ -1,0 +1,84 @@
+# blood-status-line
+
+A native status line for Claude Code and Codex CLI, written in [Blood](https://github.com/anomalyco/blood). See your model, reasoning level, working directory, Git changes, session cost and remaining time before your limits reset.
+
+![Claude Code and Codex examples in a terminal](docs/usage.png)
+
+The green, yellow and red bars show usage. Yellow starts at 60% and red at 85%. `ctx` tracks context, `5h` tracks five hours and `7d` tracks a week. When the client supplies a reset time, `│` marks elapsed time and `↻` shows how much time remains. If the bar crosses the marker, you're using your allowance faster than time is passing.
+
+In the screenshot, `O46H` means Opus 4.6 with high reasoning effort. `±1` means Git reports one change. `⇡2` would mean two local commits ahead of the upstream branch.
+
+## Build and try it
+
+Install [Blood 0.0.22](https://github.com/anomalyco/blood/releases/tag/v0.0.22), Git and Make. Put the extracted compiler directory on your `PATH`. Keep the compiler next to its `std-store` directory. Blood is in pre-alpha, so other compiler versions may need changes.
+
+```sh
+git clone https://github.com/danibram/blood-status-line.git
+cd blood-status-line
+make
+./build/blood-status-line --claude < examples/claude.json
+./build/blood-status-line --codex < examples/codex.json
+```
+
+The examples use synthetic data. The commands print your own directory and local Git status where available. To install the binary in `~/.local/bin`, run `make install`. You only need Rust to run the comparison suite.
+
+## Claude Code
+
+Merge this setting into `~/.claude/settings.json`. Claude Code sends the current session to the command on standard input.
+
+```json
+{
+  "statusLine": {
+    "type": "command",
+    "command": "\"$HOME/.local/bin/blood-status-line\" --claude"
+  }
+}
+```
+
+The default mode is `--claude`. When Claude omits five-hour usage, the command estimates it from local logs. Set `CC_5H_TOKEN_BUDGET` to show the estimate as a percentage.
+
+## Codex CLI
+
+Run this command to register the local MCP provider.
+
+```sh
+codex mcp add blood-status-line -- "$HOME/.local/bin/blood-status-line" --codex --mcp
+```
+
+Start a new Codex session, enter `/statusline` and choose **blood-status-line**. To switch back, choose **Default status line**. Use `codex mcp remove blood-status-line` to remove the registration.
+
+For one update, run `~/.local/bin/blood-status-line --codex`. With no JSON on stdin, the command looks for the current thread or the most recent session in this directory.
+
+## Data sources
+
+The MCP provider reads the state Codex sends with each request. It checks Git in the workspace directory. The one-shot commands can also read local session logs.
+
+| Variable | Effect |
+| --- | --- |
+| `CODEX_HOME` | Selects the Codex data directory. Defaults to `~/.codex`. |
+| `CODEX_THREAD_ID` | Selects a Codex session by thread ID. |
+| `CLAUDE_CONFIG_DIR` | Lists comma-separated Claude directories containing `projects/`. Defaults to `~/.config/claude` and `~/.claude`. |
+| `CLAUDE_MODEL` | Supplies a fallback Claude model name. |
+| `CC_LOG_SCAN_HOURS` | Limits the age of files used for the Claude usage estimate. Defaults to 48 hours. |
+| `CC_5H_TOKEN_BUDGET` | Sets the denominator for output and cache creation tokens in a five-hour window. |
+
+When `--codex` receives a Claude hook or finds no session, it can ask `codex app-server` for account limits. It waits up to two seconds and shares the Rust version's 60-second cache at `$CODEX_HOME/cc-status-line.json`. The two providers also share the resource URI `ui://cc-status-line/footer`.
+
+## Comparison with Rust
+
+![Rust and Blood print the same Codex status line](docs/comparison.png)
+
+The [Rust reference](reference/rust) and Blood produced matching output in 53 CLI cases and 172 MCP replies. The suite checks ANSI bytes, exit codes, Git worktrees, log selection, resets, malformed requests and the full footer tree. It checks each program's own name in help and MCP metadata.
+
+On an Apple M3 Pro, the median time for a persistent MCP update without Git fell from 56.20 to 25.67 µs. With Git, the two runs overlapped. A standalone Git status check took 30.27 ms. See the [measurements, ranges and limits](docs/performance.md) and [raw samples](docs/results.json).
+
+To reproduce the comparison, install Python 3.9 or newer and a Rust toolchain that supports edition 2024. Run both commands from the repository root.
+
+```sh
+make test
+make bench
+```
+
+## License
+
+[MIT](LICENSE)
