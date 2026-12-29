@@ -1,5 +1,6 @@
 import json
 import os
+import re
 import select
 import subprocess
 import tempfile
@@ -13,6 +14,10 @@ def invoke(exe, fx, args, data, env):
     p = subprocess.run([exe, *args], input=data, capture_output=True, timeout=8,
                        cwd=fx.repo, env=fx.env | env)
     return p.returncode, p.stdout, p.stderr
+
+
+def demo(name):
+    return example(name)
 
 
 def cli(fx):
@@ -29,6 +34,14 @@ def cli(fx):
         if expect:
             assert expect.encode() in blood[1], blood
         count += 1
+        return blood[1].decode()
+
+    for name, resets in [("claude", ["2h48", "5d1h"]), ("codex", ["6d8h"])]:
+        line = compare(["--" + name], demo(name))
+        markers = re.findall(r"\x1b\[1;97;48;5;\d+m│", line)
+        assert len(markers) == len(resets), f"{name}: expected {len(resets)} white markers, got {len(markers)}"
+        assert re.findall(r"↻([0-9dh]+)", line) == resets, line
+        assert ("5h\x1b" in line) == (name == "claude"), line
 
     compare(["--help"])
     for args in [["--mcp"], ["--codex", "--claude"], ["--invalid"], MCP + ["x"]]:
@@ -141,9 +154,16 @@ def mcp(fx):
         "primary_limit": {"window_minutes": 10080, "used_percent": 35}}]}}))
     requests.append(resource({"account": {"rate_limits": [None, {
         "primary_limit": {"window_minutes": 300, "used_percent": 8}}]}}))
+    requests.append(resource(demo("codex")))
     a, b = [exchange(exe, fx, requests) for exe in (RUST, BLOOD)]
     for req, rust, blood in zip(requests, a, b):
         assert rust == blood, (req, rust, blood)
+    row = b[-1]["result"]["contents"][0]["text"]
+    meters = [field["children"] for field in row["children"] if field["props"].get("preserveWhitespace")]
+    assert [meter[0]["children"][0] for meter in meters] == ["ctx ", "7d "], meters
+    weekly = meters[1]
+    assert [part["children"] for part in weekly if part["props"]["color"] == "accent"] == [["│"]]
+    assert weekly[-1]["children"] == [" ↻6d8h"], weekly
     return len(requests)
 
 
