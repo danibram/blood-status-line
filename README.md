@@ -2,6 +2,8 @@
 
 A native status line for Claude Code and Codex CLI, written in [Blood](https://github.com/anomalyco/blood). See your model, reasoning level, working directory, Git changes, session cost and remaining time before your limits reset.
 
+[Download a prebuilt binary](#install-a-prebuilt-binary) or [build from source](#build-and-try-it).
+
 Each screenshot shows the Rust reference on top and Blood below. Both programs received the same sample data.
 
 **Claude Code in Herdr** shows the five-hour and weekly limits. `O46H` means Opus 4.6 with high reasoning effort.
@@ -15,6 +17,49 @@ Each screenshot shows the Rust reference on top and Blood below. Both programs r
 The colored bars show how much you've used. Yellow starts at 60% and red at 85%. The `ctx` bar shows context usage.
 
 The vertical line `│` marks how much of the time window has elapsed. If the fill passes the line, you're using your allowance faster than time is passing. The countdown `↻` shows how much time remains. Both need a reset time from the client. The command prints a white marker in ANSI mode. Codex uses the theme's accent color for the MCP marker.
+
+## Install a prebuilt binary
+
+Choose a download or paste the commands below to detect your platform. Git is optional for the usage bars. Install it to show branch and change counts.
+
+| Platform | Download |
+| --- | --- |
+| macOS 15+ on Apple Silicon | [macOS ARM64](https://github.com/danibram/blood-status-line/releases/download/v0.1.0/blood-status-line-0.1.0-macos-arm64.tar.gz) |
+| Linux x86-64 with glibc 2.36+ | [Linux x86-64](https://github.com/danibram/blood-status-line/releases/download/v0.1.0/blood-status-line-0.1.0-linux-x86_64.tar.gz) |
+| Linux ARM64 with glibc 2.36+ | [Linux ARM64](https://github.com/danibram/blood-status-line/releases/download/v0.1.0/blood-status-line-0.1.0-linux-arm64.tar.gz) |
+
+The commands verify the archive against [SHA256SUMS](https://github.com/danibram/blood-status-line/releases/download/v0.1.0/SHA256SUMS) and install the executable in `~/.local/bin`. The macOS binary has an ad hoc signature and no Apple notarization.
+
+```sh
+(
+  set -eu
+  case "$(uname -s)-$(uname -m)" in
+    Darwin-arm64) platform=macos-arm64 ;;
+    Linux-x86_64) platform=linux-x86_64 ;;
+    Linux-aarch64|Linux-arm64) platform=linux-arm64 ;;
+    *) echo "No binary for this platform" >&2; exit 1 ;;
+  esac
+  tmp=$(mktemp -d)
+  trap 'rm -rf "$tmp"' EXIT
+  cd "$tmp"
+  base=https://github.com/danibram/blood-status-line/releases/download/v0.1.0
+  archive=blood-status-line-0.1.0-$platform.tar.gz
+  curl -fsSLO "$base/$archive"
+  curl -fsSLO "$base/SHA256SUMS"
+  grep -F "  $archive" SHA256SUMS > checksum
+  if command -v sha256sum >/dev/null; then
+    sha256sum -c checksum
+  else
+    shasum -a 256 -c checksum
+  fi
+  tar -xzf "$archive" blood-status-line
+  mkdir -p "$HOME/.local/bin"
+  install -m 755 blood-status-line "$HOME/.local/bin/blood-status-line"
+  "$HOME/.local/bin/blood-status-line" --help
+)
+```
+
+After installation, configure [Claude Code](#claude-code) or [Codex CLI](#codex-cli).
 
 ## Build and try it
 
