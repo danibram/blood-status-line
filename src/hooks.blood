@@ -1,0 +1,44 @@
+namespace status
+
+fn hook_percent(v: std.json.Value) -> Option<f64> {
+    let .Some(n) = serde_number(field(v, "used_percentage")) else { return .None }
+    .Some(if n < 0.0 { 0.0 } else if n > 100.0 { 100.0 } else { n })
+}
+
+fn hook_window(limits: std.json.Value, key: str, at: i64) -> Window {
+    let w = field(limits, key)
+    let reset = field(w, "resets_at").as_f64().unwrap_or(0.0)
+    Window { pct: hook_percent(w), left: remaining(.Some(reset.to_i64()), at) }
+}
+
+fn hook_usage(hook: std.json.Value, codex: bool, cwd: str) -> Usage needs {
+    std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process
+} {
+    let model = field(hook, "model")
+    let u = Usage {
+        model: field(model, "display_name").as_str(),
+        cwd: field(hook, "cwd").as_str(),
+        effort: field(field(hook, "effort"), "level").as_str().unwrap_or(""),
+        worktree: field(field(hook, "worktree"), "name").as_str().unwrap_or(""),
+        context: hook_percent(field(hook, "context_window")),
+    }
+    if u.model.is_none() { u.model = model.as_str() }
+    if u.cwd.is_none() { u.cwd = field(field(hook, "workspace"), "current_dir").as_str() }
+    if codex {
+        let id = field(model, "id").as_str()
+        if id.is_none() { id = std.sys.Env.var("ANTHROPIC_MODEL") }
+        if id.is_some() { u.model = id }
+        load_limits(mut u)
+        return u
+    }
+    let limits = field(hook, "rate_limits")
+    let at = now()
+    u.cost = serde_number(field(field(hook, "cost"), "total_cost_usd"))
+    u.short = hook_window(limits, "five_hour", at)
+    u.week = hook_window(limits, "seven_day", at)
+    if u.short.pct.is_none() {
+        u.short.left = .None
+        claude_logs(mut u, hook, cwd)
+    }
+    u
+}

@@ -1,0 +1,49 @@
+namespace status
+
+const URI: str = "ui://cc-status-line/footer"
+
+fn rpc_error(id: str, code: i32, message: str) -> str {
+    "{\"id\":$id,\"jsonrpc\":\"2.0\",\"error\":{\"code\":$code,\"message\":${std.json.encode(message)}}}\n"
+}
+
+fn footer_usage(params: std.json.Value, at: i64) -> Usage {
+    let .Some(meta) = params.get_view("_meta") else { return Usage {} }
+    let .Some(state) = meta.get_view("com.openai/codex-statusline-state") else { return Usage {} }
+    state_usage(state, at)
+}
+
+fn reply(line: [u8]) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    let req = std.json.Value.parse_bytes(line) ?? return rpc_error("null", -32700, "Parse error")
+    let .Some(method) = field(req, "method").as_str() else { return rpc_error("null", -32600, "Invalid request") }
+    let raw_id = req.get("id") ?? return ""
+    let id = raw_id.encode()
+    let empty = std.json.Value.Null
+    let params: view std.json.Value = match req.get_view("params") { .Some(p) => p, .None => empty }
+    let result = match method {
+        "initialize" => r#"{"protocolVersion":"2025-06-18","capabilities":{"tools":{},"resources":{}},"serverInfo":{"name":"blood-status-line","version":"0.1.0"}}"#,
+        "ping" => "{}",
+        "tools/list" => r#"{"tools":[{"name":"statusline","title":"blood-status-line","description":"Show the current model, workspace and usage in the Codex footer.","inputSchema":{"type":"object","properties":{}},"_meta":{"openai/ui":{"entrypoints":[{"type":"statusline","resourceUri":"ui://cc-status-line/footer"}]}}}]}"#,
+        "tools/call" => {
+            if field(params, "name").as_str() != .Some("statusline") { return rpc_error(id, -32602, "Invalid parameters") }
+            r#"{"content":[{"type":"text","text":"The statusline resource is ui://cc-status-line/footer."}]}"#
+        },
+        "resources/list" => r#"{"resources":[{"name":"footer","uri":"ui://cc-status-line/footer","mimeType":"application/json"}]}"#,
+        "resources/templates/list" => r#"{"resourceTemplates":[]}"#,
+        "resources/read" => {
+            if field(params, "uri").as_str() != .Some(URI) { return rpc_error(id, -32602, "Invalid parameters") }
+            let row = std.json.encode(footer(footer_usage(params, now())))
+            "{\"contents\":[{\"uri\":\"$URI\",\"mimeType\":\"application/json\",\"text\":$row}]}"
+        },
+        _ => return rpc_error(id, -32601, "Method not found"),
+    }
+    "{\"id\":$id,\"jsonrpc\":\"2.0\",\"result\":$result}\n"
+}
+
+fn serve() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Clock } {
+    let reader = std.io.StdinLineReader.new(std.io.Options.bounded(std.u64.MAX))
+    loop {
+        let .Some(line) = reader.next_line_bytes() ?? return 1 else { return 0 }
+        let response = reply(line)
+        if !response.is_empty() { std.sys.Stdio.write_out(response) ?? return 1 }
+    }
+}

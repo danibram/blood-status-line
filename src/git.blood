@@ -1,0 +1,57 @@
+namespace status
+
+fn git_branch(cwd: str) -> str needs { std.sys.Fs } {
+    let dir = cwd.clone()
+    loop {
+        let path = std.path.join(dir, ".git")
+        let info = std.sys.Fs.stat(path) ?? {
+            dir = std.path.parent(dir) ?? return ""
+            continue
+        }
+        let gitdir = path.clone()
+        if info.kind is .File {
+            let link = std.sys.Fs.read_text(path) ?? return ""
+            let target = link.trim().strip_prefix("gitdir:") ?? return ""
+            gitdir = std.path.join(dir, target.trim())
+        }
+        let content = std.sys.Fs.read_text(std.path.join(gitdir, "HEAD")) ?? return ""
+        let head = content.trim()
+        if head.starts_with("ref:") {
+            let refs = head[4..].trim().split("/")
+            return refs[refs.len() - 1].clone()
+        }
+        let hash = ""
+        for c in head.chars() {
+            if hash.len() >= 7 { break }
+            hash.push_scalar(c)
+        }
+        return hash
+    }
+}
+
+fn git_label(cwd: str) -> str needs { std.sys.Fs, std.sys.Process } {
+    let branch = git_branch(cwd)
+    if branch.is_empty() { return "" }
+    let label = "⎇ $branch"
+    let cmd = std.sys.command("git")
+    std.sys.in_dir(mut cmd, cwd)
+    for arg in ["--no-optional-locks", "status", "--porcelain=v2", "--branch", "--ahead-behind", "."] {
+        std.sys.arg(mut cmd, arg)
+    }
+    let out = std.sys.Process.run_status(cmd) ?? return label
+    let .Code { code } = out.status else { return label }
+    if code != 0 { return label }
+    let changed = 0u64
+    let ahead = 0u64
+    for line in out.stdout.lines() {
+        if line.starts_with("# branch.ab +") {
+            let counts = line[13..].clone().split(" ")
+            ahead = std.text.parse_u64(counts[0]) ?? 0
+        } else if !line.is_empty() && !line.starts_with("#") {
+            changed += 1
+        }
+    }
+    if changed > 0 { label.push(" ±$changed") }
+    if ahead > 0 { label.push(" ⇡$ahead") }
+    label
+}

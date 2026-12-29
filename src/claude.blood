@@ -1,0 +1,146 @@
+namespace status
+
+priv const HOUR_NS: i64 = 3_600_000_000_000
+
+@derive(Copy)
+struct TokenEntry { ns: i64, output: f64, cached: f64 }
+
+fn add_projects(base: str, mut roots: Vec<str>) needs { std.sys.Fs } {
+    let path = std.path.join(base, "projects")
+    let info = std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path)) ?? return
+    if info.kind is .Dir { roots.push(move path) }
+}
+
+fn projects() -> Vec<str> needs { std.sys.Fs, std.sys.Env } {
+    let roots = Vec.new<str>()
+    for dir in env("CLAUDE_CONFIG_DIR").split(",") {
+        if !dir.trim().is_empty() { add_projects(dir.trim(), mut roots) }
+    }
+    if roots.is_empty() && std.sys.Env.var("HOME") is .Some(home) {
+        add_projects(std.path.join(home, ".config/claude"), mut roots)
+        add_projects(std.path.join(home, ".claude"), mut roots)
+    }
+    roots
+}
+
+priv fn transcript_exists(path: str) -> bool needs { std.sys.Fs } {
+    let stat = std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path)) ?? return false
+    stat.kind is .File
+}
+
+fn transcript_path(hook: std.json.Value, files: Vec<LogFile>, roots: Vec<str>, cwd: str) -> str needs { std.sys.Fs } {
+    let path = field(hook, "transcript_path").as_str().unwrap_or(field(hook, "transcriptPath").as_str().unwrap_or(""))
+    if !path.is_empty() && transcript_exists(path) { return path }
+    let id = field(hook, "session_id").as_str().unwrap_or(field(hook, "sessionId").as_str().unwrap_or(""))
+    if !id.is_empty() && !id.contains("/") {
+        let suffix = "/$id.jsonl"
+        for file in files {
+            if file.path.ends_with(suffix) { return file.path.clone() }
+        }
+    }
+    let base = cwd.clone()
+    while base.starts_with("//") { base = std.text.strip_prefix(base, "/") ?? break }
+    let slug = std.text.replace(base, "/", "-")
+    let best = ""
+    let latest = 0i64
+    for root in roots {
+        let prefix = "${std.path.join(root, slug)}/"
+        for file in files {
+            if file.path.starts_with(prefix) && (best.is_empty() || file.modified > latest) {
+                best = file.path.clone()
+                latest = file.modified
+            }
+        }
+    }
+    best
+}
+
+priv fn scan_log(path: str, transcript: bool, recent: bool, mut u: Usage, mut entries: Vec<TokenEntry>) needs { std.sys.Fs } {
+    let data = std.sys.Fs.read_text(path) ?? return
+    let need_model = transcript && u.model.is_none()
+    let need_cost = transcript && u.cost.is_none()
+    let cost: f64 = 0.0
+    for line in std.text.lines_views(data) {
+        let doc = std.json.Doc.parse(line) ?? continue
+        let event = doc.root()
+        if need_cost { cost += log_number(event, "costUSD").unwrap_or(0.0) }
+        let .Some(message) = event.get("message") else { continue }
+        if need_model && log_string(message, "model") is .Some(model) { u.model = .Some(move model) }
+        if !recent { continue }
+        let .Some(usage) = message.get("usage") else { continue }
+        let .Some(ts) = log_string(event, "timestamp") else { continue }
+        let time = std.time.parse_rfc3339(ts) ?? continue
+        entries.push(TokenEntry {
+            ns: time.ns,
+            output: log_number(usage, "output_tokens").unwrap_or(0.0),
+            cached: log_number(usage, "cache_creation_input_tokens").unwrap_or(0.0),
+        })
+    }
+    if need_cost { u.cost = .Some(cost) }
+}
+
+fn active_window(entries: Vec<TokenEntry>, at: i64, budget: f64, mut u: Usage) {
+    let end = 0i64
+    let output: f64 = 0.0
+    let cached: f64 = 0.0
+    for i in 0..entries.len() {
+        let entry = entries[i]
+        if i == 0 || entry.ns > end {
+            if i != 0 && at < end { break }
+            let start = entry.ns - entry.ns % HOUR_NS
+            end = std.i64.saturating_add(start, 5 * HOUR_NS)
+            output = 0.0
+            cached = 0.0
+        }
+        output += entry.output
+        cached += entry.cached
+    }
+    if at >= end { return }
+    let tokens = output + cached
+    u.short.left = .Some((end - at) / 60_000_000_000)
+    u.tokens = .Some(tokens)
+    if budget > 0.0 { u.short.pct = .Some(std.f64.clamp(tokens / budget * 100.0, 0.0, 100.0)) }
+}
+
+fn claude_logs(mut u: Usage, hook: std.json.Value, cwd: str) needs { std.sys.Fs, std.sys.Env, std.sys.Clock } {
+    let roots = projects()
+    let files = Vec.new<LogFile>()
+    for root in roots { log_files(root, "", ".jsonl", mut files) }
+    let target = transcript_path(hook, files, roots, u.cwd.clone().unwrap_or(cwd.clone()))
+    let hours = std.num.parse_i64(env("CC_LOG_SCAN_HOURS")) ?? 48
+    let threshold = std.time.wall_ns() - std.i64.saturating_mul(std.num.max<i64>(hours, 1), HOUR_NS)
+    let entries = Vec.new<TokenEntry>()
+    let found = false
+    for file in files {
+        let recent = file.modified >= threshold
+        let selected = file.path == target
+        if selected { found = true }
+        if selected || recent { scan_log(file.path, selected, recent, mut u, mut entries) }
+    }
+    if !found && !target.is_empty() { scan_log(target, true, false, mut u, mut entries) }
+    if entries.is_empty() { return }
+    entries.sort_by({ a, b => a.ns.cmp(b.ns) })
+    let budget = std.num.parse_f64(env("CC_5H_TOKEN_BUDGET")) ?? 0.0
+    active_window(entries, std.time.wall_ns(), budget, mut u)
+}
+
+test "a boundary event stays in the first five-hour window" {
+    let u = Usage {}
+    let entries: Vec<TokenEntry> = [
+        TokenEntry { ns: HOUR_NS / 2, output: 100.0, cached: 30.0 },
+        TokenEntry { ns: 5 * HOUR_NS, output: 200.0, cached: 20.0 },
+        TokenEntry { ns: 5 * HOUR_NS + 1, output: 10.0, cached: 0.0 },
+    ]
+    active_window(entries, 6 * HOUR_NS, 100.0, mut u)
+    assert u.tokens == .Some(10.0)
+    assert u.short.pct == .Some(10.0)
+    assert u.short.left == .Some(240)
+}
+
+test "logs cannot extend an expired window" {
+    let u = Usage {}
+    active_window([TokenEntry { ns: HOUR_NS / 2, output: 100.0, cached: 30.0 }], 5 * HOUR_NS, 100.0, mut u)
+    assert u.tokens.is_none()
+    assert u.short.pct.is_none()
+    assert u.short.left.is_none()
+}

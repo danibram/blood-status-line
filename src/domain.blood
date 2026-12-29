@@ -1,0 +1,121 @@
+namespace status
+
+@derive(Copy)
+enum Source { Claude, Codex, Hook }
+
+@derive(Copy)
+struct Window {
+    pct: Option<f64> = .None,
+    left: Option<i64> = .None,
+}
+
+struct Usage {
+    model: Option<str> = .None,
+    cwd: Option<str> = .None,
+    effort: str = "",
+    worktree: str = "",
+    cost: Option<f64> = .None,
+    context: Option<f64> = .None,
+    short: Window = Window {},
+    week: Window = Window {},
+    tokens: Option<f64> = .None,
+}
+
+fn field(v: std.json.Value, key: str) -> std.json.Value {
+    v.get(key) ?? std.json.Value.Null
+}
+
+fn serde_number(v: std.json.Value) -> Option<f64> {
+    let .Number { value } = v else { return .None }
+    let raw = value.text
+    if !raw.contains(".") || raw.len() > 20 { return v.as_f64() }
+    let digits = raw.replace(".", "")
+    let mantissa = std.num.parse_i64(digits) ?? return v.as_f64()
+    if mantissa == 0 { return v.as_f64() }
+    let scale = 1.0f64
+    for _ in 0..raw.split(".")[1].len() { scale *= 10.0 }
+    .Some(mantissa.to_f64() / scale)
+}
+
+fn env(name: str) -> str needs { std.sys.Env } {
+    let .Some(s) = std.sys.Env.var(name) else { return "" }
+    s
+}
+
+fn now() -> i64 needs { std.sys.Clock } {
+    std.time.wall_ns() / 1000000000
+}
+
+fn remaining(reset: Option<i64>, at: i64) -> Option<i64> {
+    let .Some(t) = reset else { return .None }
+    if t <= at { return .None }
+    .Some((t - at) / 60)
+}
+
+fn clean(s: str) -> str {
+    let result = std.text.with_capacity(s.len())
+    for c in s.chars() {
+        if c >= 32 && (c < 127 || c > 159) { result.push_char(c) }
+    }
+    result
+}
+
+fn nonempty(v: std.json.Value) -> Option<str> {
+    let .Some(s) = v.as_str() else { return .None }
+    if s.is_empty() { return .None }
+    .Some(s)
+}
+
+fn context_percent(used: Option<f64>, size: Option<f64>) -> Option<f64> {
+    let .Some(n) = used else { return .None }
+    let .Some(cap) = size else { return .None }
+    if cap <= 0.0 { return .None }
+    .Some(n / cap * 100.0)
+}
+
+fn codex_window(primary: std.json.Value, secondary: std.json.Value, duration: i64, at: i64) -> Window {
+    let w = if field(primary, "window_minutes").as_i64() == .Some(duration) { primary }
+        else if field(secondary, "window_minutes").as_i64() == .Some(duration) { secondary }
+        else { return Window {} }
+    let reset = field(w, "resets_at").as_i64()
+    let left = remaining(reset, at)
+    if reset.is_some() && left.is_none() { return Window {} }
+    Window { pct: serde_number(field(w, "used_percent")), left }
+}
+
+fn select_limits(limits: std.json.Value) -> std.json.Value {
+    let .List { items } = limits else { return .Null }
+    let fallback: Option<std.json.Value> = .None
+    for i in 0..items.len() {
+        let item = items.get(i)
+        let id = field(item, "limit_id")
+        if id.as_str() == .Some("codex") { return item.clone() }
+        if id.is_null() && fallback.is_none() { fallback = .Some(item.clone()) }
+    }
+    fallback.unwrap_or(.Null)
+}
+
+fn state_usage(state: std.json.Value, at: i64) -> Usage {
+    let thread = field(state, "thread")
+    let model = field(thread, "model")
+    let usage = field(thread, "usage")
+    let context = field(usage, "context")
+    let limits = select_limits(field(field(state, "account"), "rate_limits"))
+    let primary = field(limits, "primary_limit")
+    let secondary = field(limits, "secondary_limit")
+    let u = Usage {
+        cwd: nonempty(field(field(thread, "workspace"), "cwd")),
+        effort: field(model, "reasoning_level").as_str().unwrap_or(""),
+        cost: serde_number(field(field(usage, "cost"), "total_cost_usd")),
+        context: serde_number(field(context, "used_percentage")),
+        short: codex_window(primary, secondary, 300, at),
+        week: codex_window(primary, secondary, 10080, at),
+    }
+    let name = nonempty(field(model, "id"))
+    if name.is_none() { name = nonempty(field(model, "display_name")) }
+    if name is .Some(s) { u.model = .Some(clean(s)) }
+    if u.context.is_none() {
+        u.context = context_percent(field(context, "used_tokens").as_f64(), field(context, "context_window_size").as_f64())
+    }
+    u
+}

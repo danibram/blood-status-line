@@ -1,0 +1,57 @@
+namespace status
+
+const HELP: str = r#"Usage: blood-status-line [--claude | --codex [--mcp]]
+  --claude       Print the Claude Code status line (default).
+  --codex        Print the Codex status line from stdin or a local session.
+  --codex --mcp  Serve the Codex footer over stdio."#
+
+fn read_input() -> Option<std.json.Value> needs { std.sys.Stdio } {
+    if std.sys.Stdio.is_tty(0) { return .None }
+    let data = std.sys.Stdio.read_all_bytes(std.u64.MAX) ?? return .None
+    .Some(std.json.Value.parse_bytes(data.view_of()) ?? return .None)
+}
+
+fn codex_line(input: Option<std.json.Value>, cwd: str) -> str needs {
+    std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process
+} {
+    if input is .Some(data) {
+        if data.get_view("thread").is_none() && data.get_view("account").is_none() {
+            return terminal(hook_usage(data, true, cwd), .Hook, cwd)
+        }
+        let u = state_usage(data, now())
+        if u.cwd.is_none() { u.cwd = .Some(cwd.clone()) }
+        return terminal(u, .Codex, cwd)
+    }
+    if snapshot(cwd) is .Some(u) {
+        let session = u
+        if session.cwd.is_none() { session.cwd = .Some(cwd.clone()) }
+        return terminal(session, .Codex, cwd)
+    }
+    let u = Usage { cwd: .Some(cwd.clone()), model: std.sys.Env.var("ANTHROPIC_MODEL") }
+    load_limits(mut u)
+    terminal(u, .Hook, cwd)
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    let args = std.os.args()
+    if args.len() == 2 && ((args[0] == "--codex" && args[1] == "--mcp") || (args[1] == "--codex" && args[0] == "--mcp")) {
+        return serve()
+    }
+    if args.len() == 1 && (args[0] == "--help" || args[0] == "-h") {
+        std.sys.Stdio.write_out("$HELP\n") ?? return 1
+        return 0
+    }
+    if args.len() > 1 || (args.len() == 1 && args[0] != "--claude" && args[0] != "--codex") {
+        std.sys.Stdio.eprintln("Invalid arguments.\n$HELP")
+        return 2
+    }
+    let cwd = std.sys.Fs.resolve(".") ?? "."
+    let input = read_input()
+    let line = if args.len() == 1 && args[0] == "--codex" {
+        codex_line(input, cwd)
+    } else {
+        terminal(hook_usage(input.unwrap_or(.Null), false, cwd), .Claude, cwd)
+    }
+    std.sys.Stdio.write_out(line) ?? return 1
+    0
+}

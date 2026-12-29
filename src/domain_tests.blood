@@ -1,0 +1,32 @@
+namespace status
+
+test "context requires a positive window" {
+    assert context_percent(.Some(30.0), .Some(0.0)).is_none()
+    assert context_percent(.Some(30.0), .Some(120.0)) == .Some(25.0)
+}
+
+test "limits follow duration and expire at reset" {
+    let a = std.json.Value.parse(r#"{"window_minutes":10080,"used_percent":10}"#)?
+    let b = std.json.Value.parse(r#"{"window_minutes":300,"used_percent":90,"resets_at":120}"#)?
+    assert codex_window(a, b, 300, 120).pct.is_none()
+    assert codex_window(a, b, 300, 61).left == .Some(0)
+    assert codex_window(a, b, 10080, 120).pct == .Some(10.0)
+}
+
+test "Codex takes precedence over an unnamed plan" {
+    let plans = std.json.Value.parse(r#"[{"limit_id":null},{"limit_id":"codex"}]"#)?
+    assert field(select_limits(plans), "limit_id").as_str() == .Some("codex")
+}
+
+test "strip control characters and keep Unicode" {
+    assert clean("café\n\x1b\u{85}猫") == "café猫"
+}
+
+test "the app server may split its reply across writes" {
+    provide { std.sys.SystemProcess } {
+        let limits = fetch_limits("../tests/codex")
+        assert limits.len() == 2
+        assert limit_window(limits, 300, 0).pct == .Some(55.0)
+        assert limit_window(limits, 10080, 0).pct == .Some(33.25)
+    }
+}

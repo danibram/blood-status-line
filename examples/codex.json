@@ -1,0 +1,13 @@
+{
+  "thread": {
+    "model": {"id": "gpt-6.3-astra", "reasoning_level": "high"},
+    "usage": {"context": {"used_tokens": 82000, "context_window_size": 200000}}
+  },
+  "account": {
+    "rate_limits": [{
+      "limit_id": "codex",
+      "primary_limit": {"window_minutes": 300, "used_percent": 23},
+      "secondary_limit": {"window_minutes": 10080, "used_percent": 72}
+    }]
+  }
+}

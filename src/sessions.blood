@@ -1,0 +1,104 @@
+namespace status
+
+struct LogFile { path: str, modified: i64 }
+
+fn log_files(root: str, prefix: str, suffix: str, mut files: Vec<LogFile>) needs { std.sys.Fs } {
+    let dirs: Vec<str> = [root.clone()]
+    let i = 0u64
+    while i < dirs.len() {
+        let dir = dirs[i].clone()
+        i += 1
+        let entries = std.sys.Fs.list(dir) ?? continue
+        for item in entries {
+            if item.kind is .Dir {
+                dirs.push(std.path.join(dir, item.name))
+            } else if item.kind is .File && item.name != ".jsonl" && item.name.starts_with(prefix) && item.name.ends_with(suffix) {
+                let path = std.path.join(dir, item.name)
+                let meta = std.sys.Fs.stat(path) ?? continue
+                files.push(LogFile { path: move path, modified: meta.modified.ns })
+            }
+        }
+    }
+}
+
+fn snapshot(cwd: str) -> Option<Usage> needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
+    let home = match std.sys.Env.var("CODEX_HOME") {
+        .Some(dir) => dir,
+        .None => {
+            let .Some(dir) = std.sys.Env.var("HOME") else { return .None }
+            std.path.join(dir, ".codex")
+        },
+    }
+    let id = env("CODEX_THREAD_ID")
+    let suffix = if id.is_empty() { ".jsonl" } else { "-$id.jsonl" }
+    let files = Vec.new<LogFile>()
+    log_files(std.path.join(home, "sessions"), "rollout-", suffix, mut files)
+    files.sort_by({ a, b => b.modified.cmp(a.modified) })
+    for file in files {
+        if read_session(file.path, cwd, id) is .Some(u) { return .Some(u) }
+    }
+    .None
+}
+
+fn log_string(node: std.json.DocNode, key: str) -> Option<str> {
+    let .Some(v) = node.get(key) else { return .None }
+    v.as_str()
+}
+
+fn log_number(node: std.json.DocNode, key: str) -> Option<f64> {
+    let .Some(v) = node.get(key) else { return .None }
+    v.as_f64()
+}
+
+fn read_session(path: str, cwd: str, id: str) -> Option<Usage> needs { std.sys.Fs, std.sys.Clock } {
+    let fd = std.sys.Fs.open(path, .Read) ?? return .None
+    let lines = std.io.FdLineReader.new(move fd, path, std.io.Options.bounded(std.u64.MAX))
+    defer std.io.FdLineReader.close_quiet(move lines)
+    let .Some(first) = lines.next_line() ?? return .None else { return .None }
+    let header = std.json.Value.parse(first) ?? return .None
+    if field(header, "type").as_str() != .Some("session_meta") { return .None }
+    let meta = field(header, "payload")
+    let dir = field(meta, "cwd").as_str().unwrap_or("")
+    if id.is_empty() {
+        if dir.is_empty() || dir.contains("/../") || dir.ends_with("/..") || std.path.normalize(dir) != cwd { return .None }
+        if field(meta, "source").get_view("subagent").is_some() { return .None }
+    } else if field(meta, "id").as_str() != .Some(id.clone()) {
+        return .None
+    }
+    let u = Usage {}
+    if !dir.is_empty() { u.cwd = .Some(move dir) }
+    let limits = std.json.Value.Null
+    loop {
+        let .Some(line) = lines.next_line() ?? .None else { break }
+        if !line.contains("\"turn_context\"") && !line.contains("\"token_count\"") { continue }
+        let doc = std.json.Doc.parse(line) ?? continue
+        let event = doc.root()
+        let kind = log_string(event, "type").unwrap_or("")
+        let .Some(payload) = event.get("payload") else {
+            if kind == "turn_context" { u.model = .None; u.effort = "" }
+            continue
+        }
+        if kind == "turn_context" {
+            let model = log_string(payload, "model").unwrap_or("")
+            u.model = if model.is_empty() { .None } else { .Some(clean(model)) }
+            u.effort = log_string(payload, "effort").unwrap_or("")
+        } else if kind == "event_msg" && log_string(payload, "type") == .Some("token_count") {
+            if payload.get("info") is .Some(info) && !info.is_null() {
+                let used: Option<f64> = match info.get("last_token_usage") {
+                    .Some(last) => log_number(last, "total_tokens"),
+                    .None => .None,
+                }
+                u.context = context_percent(used, log_number(info, "model_context_window"))
+            }
+            if payload.get("rate_limits") is .Some(rate) && log_string(rate, "limit_id") == .Some("codex") {
+                limits = rate.to_value()
+            }
+        }
+    }
+    let primary = field(limits, "primary")
+    let secondary = field(limits, "secondary")
+    let at = now()
+    u.short = codex_window(primary, secondary, 300, at)
+    u.week = codex_window(primary, secondary, 10080, at)
+    .Some(move u)
+}

@@ -1,0 +1,129 @@
+namespace status
+
+@derive(Copy)
+struct Limit {
+    minutes: i64,
+    pct: f64,
+    reset: Option<i64>,
+}
+
+fn limit_cache_path() -> str needs { std.sys.Env } {
+    let dir = env("CODEX_HOME")
+    if dir.is_empty() {
+        let .Some(home) = std.sys.Env.var("HOME") else { return "" }
+        dir = std.path.join(home, ".codex")
+    }
+    std.path.join(dir, "cc-status-line.json")
+}
+
+fn read_limits(path: str) -> Option<Vec<Limit>> needs { std.sys.Fs, std.sys.Clock } {
+    let stat = std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path)) ?? return .None
+    let ns = std.time.wall_ns()
+    if stat.modified.ns > ns || stat.modified.ns <= ns - 60_000_000_000 { return .None }
+    let text = std.sys.Fs.read_text(path) ?? return .None
+    let rows = std.json.decode<Vec<Vec<std.json.Value>>>(text) ?? return .None
+    let limits: Vec<Limit> = []
+    for row in rows {
+        if row.len() != 3 { return .None }
+        let .Some(minutes) = row[0].as_i64() else { return .None }
+        let .Some(pct) = serde_number(row[1]) else { return .None }
+        let reset = row[2].as_i64()
+        if reset is .Some(t) {
+            if t <= ns / 1_000_000_000 { return .None }
+        } else if !(row[2] is .Null) { return .None }
+        limits.push(Limit { minutes, pct, reset })
+    }
+    .Some(limits)
+}
+
+fn write_limits(path: str, limits: Vec<Limit>) needs { std.sys.Fs } {
+    let rows: Vec<str> = []
+    for item in limits {
+        let pct = std.json.encode(item.pct)
+        let reset = std.json.encode(item.reset)
+        rows.push("[${item.minutes},$pct,$reset]")
+    }
+    let body = std.text.join(rows, ",")
+    std.sys.Fs.write_atomic(path, "[$body]") ?? return
+}
+
+fn codex_executable() -> str needs { std.sys.Fs } {
+    let bundled = "/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex"
+    let stat = std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(bundled)) ?? return "codex"
+    if stat.kind is .File { bundled } else { "codex" }
+}
+
+fn app_server_limits(mut child: std.sys.IoChild) -> std.json.Value {
+    let init = "{\"id\":1,\"method\":\"initialize\",\"params\":{\"clientInfo\":{\"name\":\"cc-status-line\",\"version\":\"1.0\"}}}"
+    let ack = "{\"method\":\"initialized\"}"
+    let request = "{\"id\":2,\"method\":\"account/rateLimits/read\",\"params\":{}}"
+    child.write_all("$init\n$ack\n$request\n") ?? return .Null
+    let buffer = std.bytes.Bytes.new()
+    let start = 0u64
+    loop {
+        let cursor = buffer.len()
+        let n = child.read_stdout_some(mut buffer) ?? return .Null
+        if n == 0 { buffer.push_byte(10) }
+        for i in cursor..buffer.len() {
+            if buffer.byte(i) != 10 { continue }
+            let from = start
+            start = i + 1
+            let line = buffer.to_str_range(from, i) ?? return .Null
+            let response = std.json.decode<std.json.Value>(line) ?? continue
+            if field(response, "id").as_i64() is .Some(2) {
+                return field(field(response, "result"), "rateLimits")
+            }
+        }
+        if n == 0 { return .Null }
+        if start == buffer.len() {
+            buffer.clear()
+            start = 0
+        }
+    }
+}
+
+fn fetch_limits(executable: str) -> Vec<Limit> needs { std.sys.Process } {
+    let cmd = std.sys.command(executable)
+    std.sys.arg(mut cmd, "app-server")
+    std.sys.timeout(mut cmd, 2_000_000_000)
+    let options = std.sys.SpawnOptions.piped()
+    options.stderr = .Null
+    let child = std.sys.spawn_io(cmd, options) ?? return []
+    let result = app_server_limits(mut child)
+    child.abort()
+    let limits: Vec<Limit> = []
+    for key in ["primary", "secondary"] {
+        let item = field(result, key)
+        let .Some(minutes) = field(item, "windowDurationMins").as_i64() else { continue }
+        if minutes != 300 && minutes != 10080 { continue }
+        let .Some(pct) = serde_number(field(item, "usedPercent")) else { continue }
+        let reset = field(item, "resetsAt").as_i64()
+        limits.push(Limit { minutes, pct, reset })
+    }
+    limits
+}
+
+fn limit_window(limits: Vec<Limit>, minutes: i64, at: i64) -> Window {
+    for item in limits {
+        if item.minutes != minutes { continue }
+        let left = remaining(item.reset, at)
+        if item.reset is .Some(_) && left is .None { break }
+        return Window { pct: .Some(item.pct), left }
+    }
+    Window {}
+}
+
+fn load_limits(mut u: Usage) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    let path = limit_cache_path()
+    let limits = match read_limits(path) {
+        .Some(items) => items,
+        .None => {
+            let fresh = fetch_limits(codex_executable())
+            if !path.is_empty() { write_limits(path, fresh) }
+            fresh
+        },
+    }
+    let at = now()
+    u.short = limit_window(limits, 300, at)
+    u.week = limit_window(limits, 10080, at)
+}

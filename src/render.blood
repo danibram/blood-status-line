@@ -1,0 +1,249 @@
+namespace status
+
+priv const DIM: str = "\x1b[38;5;245m"
+priv const RESET: str = "\x1b[0m"
+
+priv fn first(s: str) -> str {
+    for ch in s.chars() { return std.text.from_scalar(ch) }
+    ""
+}
+
+priv fn claude_name(model: str) -> str {
+    let parts = std.text.split_whitespace(model)
+    if parts.is_empty() { return model.clone() }
+    let short = std.text.ascii_upper_str(first(parts[0]))
+    if parts.len() > 1 {
+        for c in parts[1].chars() {
+            if c >= 48 && c <= 57 { short.push_scalar(c) }
+        }
+    }
+    short
+}
+
+priv fn codex_name(model: str, effort: str) -> str {
+    let fallback = "$model $effort".trim_end()
+    let norm = std.text.ascii_lower_str(model).replace(" ", "-")
+    let fast = if norm.ends_with("-fast") { "F" } else { "" }
+    let base = norm.strip_suffix("-fast") ?? norm
+    let parts = base.split("-")
+    let name = ""
+    let version = ""
+    if parts.len() == 3 && parts[0] == "gpt" {
+        name = parts[2].clone()
+        version = parts[1].clone()
+    } else if parts.len() == 2 && parts[0] != "gpt" {
+        name = parts[0].clone()
+        version = parts[1].clone()
+    } else { return fallback }
+    if name != "astra" && name != "sol" && name != "terra" && name != "luna" { return fallback }
+    for piece in version.split(".") {
+        if piece.is_empty() { return fallback }
+        for c in piece.chars() {
+            if c < 48 || c > 57 { return fallback }
+        }
+    }
+    let initial = std.text.ascii_upper_str(first(name))
+    let digits = version.replace(".", "")
+    "$initial$digits$fast$effort"
+}
+
+priv fn model_label(u: Usage, source: Source) -> str needs { std.sys.Env } {
+    let effort = match std.text.ascii_lower_str(u.effort) {
+        "low" => "L",
+        "med" | "medium" => "M",
+        "high" => "H",
+        "xhigh" => "xH",
+        "max" => "!",
+        _ => "",
+    }
+    if source is .Claude {
+        let model = u.model.clone().unwrap_or(std.sys.Env.var("CLAUDE_MODEL").unwrap_or("Opus 4.6"))
+        return "${claude_name(model)}$effort"
+    }
+    let model = u.model.clone().unwrap_or(if source is .Hook { "GPT" } else { "Codex" })
+    codex_name(model, effort)
+}
+
+priv fn short_path(path: str) -> str needs { std.sys.Env } {
+    let home = env("HOME")
+    let rest = path.clone()
+    let parts: Vec<str> = []
+    if !home.is_empty() && path.starts_with(home) {
+        parts.push("~")
+        while rest.starts_with(home) { rest = rest.strip_prefix(home) ?? break }
+    }
+    let last = ""
+    for segment in rest.split("/") {
+        if segment.is_empty() { continue }
+        if !last.is_empty() { parts.push(first(last)) }
+        last = segment.clone()
+    }
+    if last.is_empty() { return "/" }
+    parts.push(last)
+    std.text.join(parts, "/")
+}
+
+priv struct Label { color: str, text: str }
+
+priv fn header(u: Usage, source: Source, cwd: str) -> Vec<Label> needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    let fields: Vec<Label> = []
+    if !u.worktree.is_empty() {
+        fields.push(Label { color: "status-thread", text: "[${u.worktree}]" })
+    }
+    fields.push(Label { color: "status-model", text: model_label(u, source) })
+    if u.cwd is .Some(path) {
+        fields.push(Label { color: "status-path", text: short_path(path) })
+        let git = git_label(path)
+        if !git.is_empty() { fields.push(Label { color: "status-branch", text: git }) }
+    } else if !(source is .Codex) {
+        fields.push(Label { color: "status-path", text: short_path(cwd) })
+    }
+    if u.cost.is_some() || source is .Claude {
+        let amount = std.text.fmt_f64_fixed_ties_even(u.cost.unwrap_or(0.0), 2)
+        fields.push(Label { color: "status-usage", text: "$$$amount" })
+    }
+    fields
+}
+
+priv fn time_left(left: i64) -> str {
+    let d = left / 1440
+    let h = left / 60
+    let m = left % 60
+    if d > 0 {
+        if h % 24 == 0 { return "${d}d" }
+        return "${d}d${h % 24}h"
+    }
+    if h == 0 { return "${m}m" }
+    if m < 10 { return "${h}h0$m" }
+    "${h}h$m"
+}
+
+priv fn token_label(n: f64) -> str {
+    if n >= 1000000.0 { return "${std.text.fmt_f64_fixed_ties_even(n / 1000000.0, 1)}M" }
+    if n >= 1000.0 { return "${std.text.fmt_f64_fixed_ties_even(n / 1000.0, 0)}k" }
+    std.text.fmt_f64_fixed_ties_even(n, 0)
+}
+
+priv struct Meter {
+    name: str,
+    percent: str,
+    left: str,
+    units: u64,
+    marker: u64,
+    ansi: str,
+    color: str,
+}
+
+priv fn meter(name: str, pct: f64, left: Option<i64>, duration: i64) -> Meter {
+    let clamped = if pct < 0.0 { 0.0 } else if pct > 100.0 { 100.0 } else { pct }
+    let marker = 6u64
+    let reset = ""
+    if left is .Some(minutes) {
+        reset = time_left(minutes)
+        let elapsed = 1.0 - minutes.to_f64() / duration.to_f64()
+        marker = if elapsed <= 0.0 { 0u64 } else { (elapsed * 6.0 + 0.000001).to_u64() }
+        if marker > 5 { marker = 5 }
+    }
+    let (ansi, color) = if pct < 60.0 { ("71", "green") } else if pct < 85.0 { ("178", "yellow") } else { ("167", "red") }
+    Meter {
+        name: name.clone(),
+        percent: std.text.fmt_f64_fixed_ties_even(pct, 0),
+        left: reset,
+        units: std.f64.round(clamped / 100.0 * 48.0).to_u64(),
+        marker, ansi, color,
+    }
+}
+
+priv fn eighths(m: Meter, i: u64) -> u64 {
+    if m.units <= i * 8 { return 0 }
+    if m.units >= i * 8 + 8 { return 8 }
+    m.units - i * 8
+}
+
+priv const GLYPH: [str; 9] = ["░", "▏", "▎", "▍", "▌", "▋", "▊", "▉", "█"]
+
+priv fn ansi_meter(m: Meter) -> str {
+    let color = m.ansi
+    let out = "$DIM${m.name}$RESET "
+    for i in 0u64..6u64 {
+        let n = eighths(m, i)
+        if i == m.marker {
+            let bg = if n >= 4 { color } else { "235" }
+            out.push("\x1b[1;97;48;5;${bg}m│$RESET")
+        } else if n == 0 {
+            out.push("\x1b[38;5;238m░")
+        } else if n == 8 {
+            out.push("\x1b[38;5;${color}m█")
+        } else {
+            out.push("\x1b[38;5;$color;48;5;238m${GLYPH[n]}$RESET")
+        }
+    }
+    out.push("$RESET \x1b[38;5;${color}m${m.percent}%$RESET")
+    if !m.left.is_empty() { out.push(" ${DIM}↻${m.left}$RESET") }
+    out
+}
+
+priv fn estimated(u: Usage) -> str {
+    let .Some(minutes) = u.short.left else { return "${DIM}5h --$RESET" }
+    let left = time_left(minutes)
+    let n = u.tokens.unwrap_or(0.0)
+    if n > 0.0 { return "${DIM}5h$RESET $left left · ${token_label(n)}tok" }
+    "${DIM}5h$RESET ~$left left"
+}
+
+fn terminal(u: Usage, source: Source, cwd: str) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    let fields: Vec<str> = []
+    for item in header(u, source, cwd) { fields.push(item.text.clone()) }
+    let meters: Vec<str> = []
+    if u.context is .Some(pct) {
+        meters.push(ansi_meter(meter("ctx", pct, .None, 0)))
+    } else if !(source is .Codex) { meters.push("${DIM}ctx --$RESET") }
+    let windows: Vec<str> = []
+    if u.short.pct is .Some(pct) {
+        windows.push(ansi_meter(meter("5h", pct, u.short.left, 300)))
+    } else if source is .Claude { windows.push(estimated(u)) }
+    if u.week.pct is .Some(pct) { windows.push(ansi_meter(meter("7d", pct, u.week.left, 10080))) }
+    if source is .Hook {
+        let limits = if windows.is_empty() { "--" } else { std.text.join(windows, " ") }
+        meters.push("Codex $limits")
+    } else {
+        for window in windows { meters.push(window.clone()) }
+    }
+    if !meters.is_empty() {
+        fields.push("$DIM·$RESET")
+        fields.push(std.text.join(meters, "  "))
+    }
+    let prefix = if source is .Codex { "" } else { "\n" }
+    "$prefix${std.text.join(fields, " ")}\n"
+}
+
+priv fn text_node(color: str, text: str) -> str {
+    let val = std.json.encode(text)
+    "{\"children\":[$val],\"props\":{\"color\":\"$color\"},\"type\":\"text\"}"
+}
+
+priv fn footer_meter(m: Meter) -> str {
+    let parts: Vec<str> = [text_node("status-metadata", "${m.name} ")]
+    for i in 0u64..6u64 {
+        let n = eighths(m, i)
+        if i == m.marker { parts.push(text_node("accent", "│")) }
+        else { parts.push(text_node(if n == 0 { "status-metadata" } else { m.color }, GLYPH[n])) }
+    }
+    parts.push(text_node(m.color, " ${m.percent}%"))
+    if !m.left.is_empty() { parts.push(text_node("status-metadata", " ↻${m.left}")) }
+    let body = std.text.join(parts, ",")
+    "{\"children\":[$body],\"props\":{\"preserveWhitespace\":true},\"type\":\"text\"}"
+}
+
+fn footer(u: Usage) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    let fields: Vec<str> = []
+    for item in header(u, .Codex, "") { fields.push(text_node(item.color, clean(item.text))) }
+    if u.context.is_some() || u.short.pct.is_some() || u.week.pct.is_some() {
+        fields.push(text_node("status-metadata", "·"))
+    }
+    if u.context is .Some(pct) { fields.push(footer_meter(meter("ctx", pct, .None, 0))) }
+    if u.short.pct is .Some(pct) { fields.push(footer_meter(meter("5h", pct, u.short.left, 300))) }
+    if u.week.pct is .Some(pct) { fields.push(footer_meter(meter("7d", pct, u.week.left, 10080))) }
+    let body = std.text.join(fields, ",")
+    "{\"children\":[$body],\"props\":{\"gap\":1,\"rowGap\":0,\"wrap\":\"wrap\"},\"type\":\"row\"}"
+}
