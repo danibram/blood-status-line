@@ -2,9 +2,11 @@
 
 A native status line for Claude Code and Codex CLI, written in [Blood](https://github.com/anomalyco/blood). See your model, reasoning level, working directory, Git changes, session cost and remaining time before your limits reset.
 
-![Claude Code and Codex examples in a terminal](docs/usage.png)
+![Claude with two reset markers and Codex with a weekly limit](docs/usage.png)
 
-The green, yellow and red bars show usage. Yellow starts at 60% and red at 85%. `ctx` tracks context, `5h` tracks five hours and `7d` tracks a week. When the client supplies a reset time, `│` marks elapsed time and `↻` shows how much time remains. If the bar crosses the marker, you're using your allowance faster than time is passing.
+The colored bars show how much you've used. Yellow starts at 60% and red at 85%. The `ctx` bar shows context usage. Claude shows `5h` and `7d` in this example. Codex reports only a weekly limit here, so you see just `7d`.
+
+The white line `│` marks the fraction of the window that has elapsed. If the fill passes the line, you're using your allowance faster than time is passing. The countdown `↻` shows how much time remains. Both need a reset time from the client.
 
 In the screenshot, `O46H` means Opus 4.6 with high reasoning effort. `±1` means Git reports one change. `⇡2` would mean two local commits ahead of the upstream branch.
 
@@ -16,11 +18,11 @@ Install [Blood 0.0.22](https://github.com/anomalyco/blood/releases/tag/v0.0.22),
 git clone https://github.com/danibram/blood-status-line.git
 cd blood-status-line
 make
-./build/blood-status-line --claude < examples/claude.json
-./build/blood-status-line --codex < examples/codex.json
+./examples/claude | ./build/blood-status-line --claude
+./examples/codex | ./build/blood-status-line --codex
 ```
 
-The examples use synthetic data. The commands print your own directory and local Git status where available. To install the binary in `~/.local/bin`, run `make install`. You only need Rust to run the comparison suite.
+The examples generate synthetic usage and reset times relative to your clock. The commands show your working directory and local Git status where available. To install the binary in `~/.local/bin`, run `make install`. You only need Rust to run the comparison suite.
 
 ## Claude Code
 
@@ -68,7 +70,7 @@ When `--codex` receives a Claude hook or finds no session, it can ask `codex app
 
 ![Rust and Blood print the same Codex status line](docs/comparison.png)
 
-The [Rust reference](reference/rust) and Blood produced matching output in 53 CLI cases and 172 MCP replies. The suite checks ANSI bytes, exit codes, Git worktrees, log selection, resets, malformed requests and the full footer tree. It checks each program's own name in help and MCP metadata.
+The [Rust reference](reference/rust) and Blood produced matching output in 55 CLI cases and 173 MCP replies. The suite checks ANSI bytes, exit codes, Git worktrees, log selection, resets, malformed requests and the full footer tree. It checks each program's own name in help and MCP metadata.
 
 On an Apple M3 Pro, the median time for a persistent MCP update without Git fell from 56.20 to 25.67 µs. With Git, the two runs overlapped. A standalone Git status check took 30.27 ms. See the [measurements, ranges and limits](docs/performance.md) and [raw samples](docs/results.json).
 
