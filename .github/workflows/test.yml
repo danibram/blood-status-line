@@ -69,7 +69,3 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: bash .github/publish.sh "$GITHUB_REF_NAME"
-
-  homebrew:
-    needs: publish
-    uses: ./.github/workflows/homebrew.yml

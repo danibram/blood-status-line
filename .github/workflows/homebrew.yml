@@ -1,6 +1,8 @@
 name: Update Homebrew
 on:
-  workflow_call:
+  workflow_run:
+    workflows: ["Test and release"]
+    types: [completed]
   workflow_dispatch:
   release:
     types: [published]
@@ -16,8 +18,15 @@ jobs:
   update:
     if: >-
       github.repository == 'danibram/blood-status-line' &&
-      ((github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
-       (startsWith(github.ref, 'refs/tags/v') && !github.event.release.prerelease))
+      ((github.event_name == 'workflow_run' &&
+        github.event.workflow_run.event == 'push' &&
+        github.event.workflow_run.conclusion == 'success' &&
+        github.event.workflow_run.head_repository.full_name == github.repository &&
+        (github.event.workflow_run.head_branch == 'main' ||
+         startsWith(github.event.workflow_run.head_branch, 'v'))) ||
+       (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
+       (github.event_name == 'release' && startsWith(github.ref, 'refs/tags/v') &&
+        !github.event.release.prerelease))
     runs-on: ubuntu-24.04
     environment: homebrew
     steps:
@@ -46,6 +55,10 @@ jobs:
       - name: Publish to the tap
         working-directory: tap
         run: |
+          if [[ $(git remote get-url origin) != git@github.com:danibram/homebrew-tap.git ]]; then
+            echo "::error::The Homebrew deployment requires the tap SSH key."
+            exit 1
+          fi
           formula=Formula/blood-status-line.rb
           git add -- "$formula"
           git diff --cached --check
