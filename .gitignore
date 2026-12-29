@@ -3,3 +3,4 @@
 /reference/rust/target/
 __pycache__/
 .DS_Store
+/dist/

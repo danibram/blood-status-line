@@ -1,4 +1,4 @@
-name: Test
+name: Test and release
 on: [push, pull_request]
 
 permissions:
@@ -17,7 +17,7 @@ jobs:
           - os: ubuntu-24.04-arm
             platform: linux-arm64
             sha256: 2a40114ff137097ea3910351f8859762712af567d5d4387ccf92ed15071da468
-          - os: macos-latest
+          - os: macos-15
             platform: macos-arm64
             sha256: c25990eff1787df0a1be04a66173f5f46c32d0c9c90766ec3b28a70d6f17d5c4
     runs-on: ${{ matrix.os }}
@@ -35,11 +35,34 @@ jobs:
       - run: make test
         env:
           BLOOD_CPU: generic
-      - name: Save tested release binary
+      - name: Package the tested binary
+        run: python3 .github/package.py "${{ matrix.platform }}" "$RUNNER_TEMP/compiler"
+      - name: Save release archive
         if: github.event_name == 'push'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: blood-status-line-${{ matrix.platform }}
-          path: build/blood-status-line
+          path: dist/*.tar.gz
           if-no-files-found: error
           retention-days: 7
+
+  publish:
+    needs: parity
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          pattern: blood-status-line-*
+          merge-multiple: true
+          path: dist
+      - name: Publish binaries and checksums to GitHub Releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: bash .github/publish.sh "$GITHUB_REF_NAME"

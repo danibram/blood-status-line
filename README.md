@@ -2,7 +2,13 @@
 
 A native status line for Claude Code and Codex CLI, written in [Blood](https://github.com/anomalyco/blood). See your model, reasoning level, working directory, Git changes, session cost and remaining time before your limits reset.
 
-[Download a prebuilt binary](#install-a-prebuilt-binary) or [build from source](#build-and-try-it).
+Install the prebuilt binary with [Homebrew](https://github.com/danibram/homebrew-tap) on Apple Silicon or Linux.
+
+```sh
+brew install danibram/tap/blood-status-line
+```
+
+You can also [download a release](#install-a-prebuilt-binary) or [build from source](#build-and-try-it).
 
 Each screenshot shows the Rust reference on top and Blood below. Both programs received the same sample data.
 
@@ -17,6 +23,18 @@ Each screenshot shows the Rust reference on top and Blood below. Both programs r
 The colored bars show how much you've used. Yellow starts at 60% and red at 85%. The `ctx` bar shows context usage.
 
 The vertical line `│` marks how much of the time window has elapsed. If the fill passes the line, you're using your allowance faster than time is passing. The countdown `↻` shows how much time remains. Both need a reset time from the client. The command prints a white marker in ANSI mode. Codex uses the theme's accent color for the MCP marker.
+
+## Homebrew
+
+The fully qualified command above adds the tap and installs the formula. To use the short name on a fresh machine, run these commands instead.
+
+```sh
+brew tap danibram/tap
+brew trust --formula danibram/tap/blood-status-line
+brew install blood-status-line
+```
+
+Run `brew --prefix blood-status-line` to find the installation directory. For [Claude Code](#claude-code) and [Codex CLI](#codex-cli), use the executable in that directory's `bin` folder in place of `$HOME/.local/bin/blood-status-line`. If Homebrew is on your client's `PATH`, you can use `blood-status-line` directly.
 
 ## Install a prebuilt binary
 
@@ -131,6 +149,12 @@ To reproduce the comparison, install Python 3.9 or newer and a Rust toolchain th
 make test
 make bench
 ```
+
+## Publishing a release
+
+Push a stable tag such as `v0.1.0` that matches the version in `src/package.blood`. [GitHub Actions](.github/workflows/test.yml) tests all three platforms before attaching their archives and `SHA256SUMS` to the GitHub release. A rerun checks existing downloads and refuses to replace files that differ.
+
+Update the [Homebrew formula](https://github.com/danibram/homebrew-tap/blob/main/Formula/blood-status-line.rb) with the new URLs and checksums after publishing.
 
 ## License
 
