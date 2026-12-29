@@ -14,6 +14,9 @@ jobs:
           - os: ubuntu-24.04
             platform: linux-x86_64
             sha256: f2189452575967f00d754e8a9c67dc6a915f9d8e8110b65514dcf52547e20b7b
+          - os: ubuntu-24.04-arm
+            platform: linux-arm64
+            sha256: 2a40114ff137097ea3910351f8859762712af567d5d4387ccf92ed15071da468
           - os: macos-latest
             platform: macos-arm64
             sha256: c25990eff1787df0a1be04a66173f5f46c32d0c9c90766ec3b28a70d6f17d5c4
@@ -30,3 +33,13 @@ jobs:
           tar -xzf blood.tar.gz -C compiler
           echo "$RUNNER_TEMP/compiler" >> "$GITHUB_PATH"
       - run: make test
+        env:
+          BLOOD_CPU: generic
+      - name: Save tested release binary
+        if: github.event_name == 'push'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: blood-status-line-${{ matrix.platform }}
+          path: build/blood-status-line
+          if-no-files-found: error
+          retention-days: 7
